@@ -1964,6 +1964,29 @@ body.sl-uredi #sl-ured { display: block; }
         <div id="terrain-legend"></div>
         <p id="terrain-status" role="status">Nagib do 5 % je ravan teren — bez ekspozicije i bez boje.</p>
       </section>
+      <h3 id="kh-g-reljef">Reljef (3D izgled)</h3>
+      <section class="karta-hub-card rlj-kart" id="rlj-kart">
+        <label class="kt-sw"><span><b>Reljef (3D izgled)</b><small>Sjenčenje terena i izohipse iz visinskih pločica</small></span><span class="ng-switch"><input id="rlj-on" type="checkbox"><span></span></span></label>
+        <label class="set-klizac"><span>Prozirnost <b id="rlj-op-v"></b></span><input id="rlj-op" type="range" min="10" max="100" step="5" aria-label="Prozirnost reljefa"></label>
+        <label class="set-klizac"><span>Smjer sunca <b id="rlj-az-v"></b></span><input id="rlj-az" type="range" min="-180" max="180" step="15" aria-label="Smjer sunca"></label>
+        <label class="set-klizac"><span>Vertikalno uveličanje <b id="rlj-eg-v"></b></span><input id="rlj-eg" type="range" min="0.5" max="4" step="0.5" aria-label="Vertikalno uveličanje"></label>
+        <label class="kt-sw"><span><b>Izohipse</b><small>Tanke svakih 10 m, deblje svakih 50 m (od zooma 10)</small></span><span class="ng-switch"><input id="rlj-izo" type="checkbox"><span></span></span></label>
+        <label class="kt-sw"><span><b>Boja visina</b><small>Zeleno → pijesak → svijetlo sivo</small></span><span class="ng-switch"><input id="rlj-boja" type="checkbox"><span></span></span></label>
+        <label class="kt-sw"><span><b>Nagibi</b><small>0–15°, 15–30°, 30–45°, preko 45°</small></span><span class="ng-switch"><input id="rlj-nag" type="checkbox"><span></span></span></label>
+        <p id="rlj-status" role="status"></p>
+        <div class="rlj-aoi">
+          <button type="button" class="karta-hub-action" id="rlj-aoi-otvori">⬇ Preuzmi područje</button>
+          <div id="rlj-aoi-forma" hidden>
+            <input id="rlj-aoi-naziv" class="set-input" type="text" maxlength="40" placeholder="Naziv područja" autocomplete="off" aria-label="Naziv područja">
+            <div class="rlj-red" role="group" aria-label="Područje"><button type="button" data-aoi="pogled" class="on">Trenutni prikaz</button><button type="button" data-aoi="poligon">Nacrtaj poligon</button></div>
+            <div class="rlj-zoomovi"><label>Od zooma <select id="rlj-zmin"></select></label><label>Do zooma <select id="rlj-zmax"></select></label></div>
+            <p id="rlj-aoi-proc" class="rlj-proc" role="status"></p>
+            <div class="rlj-red"><button type="button" id="rlj-aoi-start" class="glavno">Preuzmi</button><button type="button" id="rlj-aoi-odustani">Odustani</button></div>
+          </div>
+          <div id="rlj-aoi-prog" hidden><div class="rlj-traka"><i id="rlj-aoi-traka"></i></div><p id="rlj-aoi-prog-t" role="status"></p><button type="button" id="rlj-aoi-stop">Otkaži</button></div>
+          <div id="rlj-lista"></div>
+        </div>
+      </section>
       </div>
     </div>
   </div>
@@ -2222,7 +2245,7 @@ body.sl-uredi #sl-ured { display: block; }
 // android/app/build.gradle versionCode+versionName. Sva tri MORAJU biti
 // usklađena prije svakog commita.
 // =====================================================================
-const APP_VER = 'v1.4.6';
+const APP_VER = 'v1.5.0';
 document.getElementById('meni-ver-badge').textContent = 'GeoForest ' + APP_VER;
 
 // Verzije koriste tri jednocifrena segmenta: patch i minor idu 0–9.
@@ -7556,7 +7579,7 @@ async function _setMemorija() {
 async function _setOcistiTeren() {
   const ok = await _dlgConfirm('Obrisati keširane visinske pločice? Unutar 5 općina teren radi i dalje (ugrađeni DEM); drugdje treba internet dok se ponovo ne preuzmu.', { danger: true, okLabel: 'Očisti' });
   if (!ok) return;
-  try { await caches.delete(_TERR_CACHE); showToast('✅ Visinske pločice obrisane'); } catch(e) { showToast('⚠ Greška pri čišćenju'); }
+  try { await caches.delete(_TERR_CACHE); if (window.USFReljef) USFReljef.obrisanKes(); showToast('✅ Visinske pločice obrisane'); } catch(e) { showToast('⚠ Greška pri čišćenju'); }
   _setMemorija();
 }
 function _setBaterijaStatus() {
@@ -7727,6 +7750,9 @@ window.addEventListener('load', () => {
 <script src="static/js/primka.js"></script>
 <script src="static/js/inventura.js"></script>
 <script src="static/js/korisnik.js"></script>
+<script src="static/js/reljef-core.js"></script>
+<script src="static/js/reljef-offline.js"></script>
+<script src="static/js/reljef.js"></script>
 <script src="static/js/doznaka-pojas.js"></script>
 <script src="static/js/doznaka-stabla.js"></script>
 <script src="static/js/doznaka.js"></script>
