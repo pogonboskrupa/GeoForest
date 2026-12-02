@@ -23,19 +23,32 @@
     return _libPromise;
   }
 
+  // Dekodiranje (deflate ~2,4 MB) ide u Web Worker (dem-worker.js); bez Workera (ili ako ne uspije) kao prije, u glavnoj niti.
+  function uRadniku() {
+    return new Promise((res, rej) => {
+      let w;
+      try { w = new Worker('static/js/dem-worker.js'); } catch (e) { rej(e); return; }
+      const kraj = () => { try { w.terminate(); } catch (e) {} };
+      const t = setTimeout(() => { kraj(); rej(new Error('istek dekodiranja DEM-a')); }, 60000);
+      w.onmessage = (e) => { clearTimeout(t); kraj(); const m = e.data; if (m && m.ok) res({ data: m.data, W: m.W, H: m.H, ox: m.ox, oy: m.oy, rx: m.rx, ry: m.ry }); else rej(new Error(m && m.greska || 'DEM')); };
+      w.onerror = (e) => { clearTimeout(t); kraj(); rej(new Error(e && e.message || 'Worker DEM-a')); };
+      w.postMessage({ fajl: '../data/dem_opcine.tif' }); // putanja relativna prema static/js/
+    });
+  }
+  async function uGlavnojNiti() {
+    const G = await ucitajLib();
+    const r = await fetch(FAJL);
+    if (!r.ok) throw new Error('nema lokalnog DEM-a (' + r.status + ')');
+    const img = await (await G.fromArrayBuffer(await r.arrayBuffer())).getImage(0);
+    const [ox, oy] = img.getOrigin();
+    const [rx, ry] = img.getResolution();
+    const data = (await img.readRasters({ samples: [0], interleave: false }))[0];
+    return { data, W: img.getWidth(), H: img.getHeight(), ox, oy, rx, ry };
+  }
   let _dem = null;
   function ucitaj() {
     if (_dem) return _dem;
-    _dem = (async () => {
-      const G = await ucitajLib();
-      const r = await fetch(FAJL);
-      if (!r.ok) throw new Error('nema lokalnog DEM-a (' + r.status + ')');
-      const img = await (await G.fromArrayBuffer(await r.arrayBuffer())).getImage(0);
-      const [ox, oy] = img.getOrigin();
-      const [rx, ry] = img.getResolution();
-      const data = (await img.readRasters({ samples: [0], interleave: false }))[0];
-      return { data, W: img.getWidth(), H: img.getHeight(), ox, oy, rx, ry };
-    })();
+    _dem = (typeof Worker !== 'undefined' ? uRadniku().catch(() => uGlavnojNiti()) : uGlavnojNiti());
     _dem.catch(() => { _dem = null; });
     return _dem;
   }
@@ -60,8 +73,9 @@
   // nijednu važeću visinu. Rupe (van općina) se pune najbližom visinom u redu,
   // da rub područja ne izgleda kao litica na karti nagiba.
   // puna=true: samo pločica potpuno unutar obuhvata DEM-a (bez rupa), inače null.
-  function terrariumRGBA(d, z, x, y, puna) {
-    const n = 2 ** z, out = new Uint8ClampedArray(256 * 256 * 4), v = new Float32Array(256 * 256);
+  // Visine (m) za web-merkator pločicu z/x/y kao Float32 256×256; null ako nema nijedne važeće.
+  function visineXY(d, z, x, y, puna) {
+    const n = 2 ** z, v = new Float32Array(256 * 256);
     if (puna) {
       const lonW = x / n * 360 - 180, lonE = (x + 1) / n * 360 - 180;
       const latN = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
@@ -84,6 +98,11 @@
     for (let i = 0; i < v.length; i++) { if (!isNaN(v[i])) zadnja = v[i]; else if (!isNaN(zadnja)) v[i] = zadnja; }
     zadnja = NaN;
     for (let i = v.length - 1; i >= 0; i--) { if (!isNaN(v[i])) zadnja = v[i]; else v[i] = zadnja; }
+    return v;
+  }
+  function terrariumRGBA(d, z, x, y, puna) {
+    const v = visineXY(d, z, x, y, puna); if (!v) return null;
+    const out = new Uint8ClampedArray(256 * 256 * 4);
     for (let i = 0; i < v.length; i++) {
       const e = (isNaN(v[i]) ? 0 : v[i]) + 32768;
       out[i * 4] = Math.floor(e / 256); out[i * 4 + 1] = Math.floor(e) % 256;
@@ -91,9 +110,11 @@
     }
     return out;
   }
-
+  // Svaka pločica u svom zadatku (setTimeout 0): više pločica zaredom inače spoji računanje u jedan dugi zadatak i zaledi ekran
+  const predah = () => new Promise(r => setTimeout(r, 0));
   async function terrariumPlocica(z, x, y, puna) {
     const d = await ucitaj();
+    await predah();
     const rgba = terrariumRGBA(d, z, x, y, puna);
     if (!rgba) return null;
     const c = document.createElement('canvas');
@@ -101,6 +122,8 @@
     c.getContext('2d').putImageData(new ImageData(rgba, 256, 256), 0, 0);
     return c;
   }
+  // Isto u metrima (Reljef): bez Terrarium kodiranja i ponovnog dekodiranja
+  async function visinePlocice(z, x, y, puna) { const d = await ucitaj(); await predah(); return visineXY(d, z, x, y, puna); }
 
   // Nagib (°) i ekspozicija (° od sjevera) u pikselu DEM-a — Horn 3×3 (isto
   // kao GDAL/QGIS "Slope"), manje osjetljiv na šum od prostih razlika.
@@ -123,5 +146,5 @@
     return ix >= 0 && iy >= 0 && ix < d.W && iy < d.H ? { ix, iy } : null;
   }
 
-  root.USFDem = { FAJL, NODATA, ucitajLib, ucitaj, visina, uObuhvatu, terrariumRGBA, terrariumPlocica, nagibEkspozicija, celija };
+  root.USFDem = { FAJL, NODATA, ucitajLib, ucitaj, visina, uObuhvatu, terrariumRGBA, terrariumPlocica, visinePlocice, visineXY, nagibEkspozicija, celija };
 })(typeof window !== 'undefined' ? window : globalThis);

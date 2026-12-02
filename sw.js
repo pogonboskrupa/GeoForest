@@ -2,7 +2,7 @@
 // Service Worker — GeoForest
 // Promijeni APP_VERSION pri svakom deploymentu → okida update
 // =====================================================================
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const APP_CACHE   = 'geoforest-app-v' + APP_VERSION;
 const TILE_CACHE  = 'geoforest-tiles-v1';
 const LIB_CACHE   = 'geoforest-lib-v1';
@@ -25,6 +25,7 @@ const APP_SHELL = [
   './static/libs/firebase/firebase-auth-compat.js',
   './static/js/firebase-init.js',
   './static/js/dem-local.js',
+  './static/js/dem-worker.js',
   './static/js/odjeli.js',
   './static/js/drive-karte.js',
   './static/js/tabovi.js',
@@ -32,6 +33,7 @@ const APP_SHELL = [
   './static/js/postavke.js',
   './static/js/izgled.js',
   './static/js/korisnik.js',
+  './static/js/uredjaj.js',
   './static/js/reljef-core.js',
   './static/js/reljef-worker.js',
   './static/js/reljef-offline.js',

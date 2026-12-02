@@ -833,3 +833,6 @@ html.desk #meni-panel .mn-grp { grid-template-columns: 1fr 1fr; }
 #rlj-aoi-forma, #rlj-aoi-prog { display: grid; gap: 10px; }
 #rlj-aoi-forma[hidden], #rlj-aoi-prog[hidden], .rlj-aoi [hidden] { display: none; }
 #rlj-lista { display: grid; gap: 8px; }
+
+/* Slabiji uređaj (uredjaj.js → html.gf-slab): bez stalne animacije oko dugmeta lokacije */
+html.gf-slab #ab-loc.active::after { animation: none; }

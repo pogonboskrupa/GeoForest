@@ -198,6 +198,28 @@
     return { rgba, tanke, debele, natpisi: lab };
   }
 
+  // Izohipse i natpisi na 2D kontekst (canvas ili OffscreenCanvas u Workeru); sc = gustoća (1 ili 2)
+  function crtajLinije(ctx, r, sc) {
+    ctx.save(); ctx.scale(sc, sc); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const linije = (a, boja, sirina) => {
+      if (!a || !a.length) return;
+      ctx.strokeStyle = boja; ctx.lineWidth = sirina; ctx.beginPath();
+      for (let i = 0; i < a.length; i += 4) { ctx.moveTo(a[i], a[i + 1]); ctx.lineTo(a[i + 2], a[i + 3]); }
+      ctx.stroke();
+    };
+    linije(r.tanke, 'rgba(110,70,30,0.55)', 0.6);
+    linije(r.debele, 'rgba(80,45,15,0.9)', 1.3);
+    if (r.natpisi && r.natpisi.length) {
+      ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      r.natpisi.forEach(n => {
+        ctx.save(); ctx.translate(n.x, n.y); ctx.rotate(n.a);
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.strokeText(n.t, 0, 0);
+        ctx.fillStyle = '#5b3513'; ctx.fillText(n.t, 0, 0); ctx.restore();
+      });
+    }
+    ctx.restore();
+  }
+
   // ── Pločice AOI-ja (offline preuzimanje): bbox [zapad, jug, istok, sjever] (°), zoom raspon, opciono poligon [[lat, lon]…] ──
   const xZaLon = (lon, z) => Math.floor((lon + 180) / 360 * Math.pow(2, z));
   const yZaLat = (lat, z) => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z)); };
@@ -230,7 +252,7 @@
   }
   function brojPlocica(bbox, zmin, zmax, ring) { return plociceAoi(bbox, zmin, zmax, ring).length; }
 
-  const API = { plan, mozaik, polje, sjencenje, izohipse, natpisi, renderiraj, intervalZa, plociceAoi, brojPlocica, kljuc, ZADANO, MAX_Z, PAD, N, OFF, OUT, IZOHIPSE_OD: izohipseOd, NAGIB_KLASE };
+  const API = { crtajLinije, plan, mozaik, polje, sjencenje, izohipse, natpisi, renderiraj, intervalZa, plociceAoi, brojPlocica, kljuc, ZADANO, MAX_Z, PAD, N, OFF, OUT, IZOHIPSE_OD: izohipseOd, NAGIB_KLASE };
   G.USFReljefCore = API;
   if (typeof module !== 'undefined') module.exports = API;
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -4,7 +4,11 @@
 // Offline područja: reljef-offline.js. UI: Karte → Podloga → „Reljef (3D izgled)” i stavka u izborniku slojeva (🗺).
 (function (W) {
   'use strict';
-  const KLJUC = 'usf_reljef', LRU_MAX = 100, DEM_MAX = 40, PARALELNO_DEM = 6;
+  const KLJUC = 'usf_reljef', DEM_MAX = 24, PARALELNO_DEM = 6, POSLANO_MAX = 80; // radnik drži 96 mreža — glavna nit pamti manje, pa je spisak uvijek podskup
+  // Slabiji uređaj (≤ 4 jezgre ili ≤ 3 GB RAM-a): pločice u 1× gustoći i manji keš — manje memorije i posla po pločici
+  const SLAB = W.USFUredjaj ? W.USFUredjaj.slab : ((navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3);
+  const GUST = SLAB ? 1 : ((window.devicePixelRatio || 1) >= 1.5 ? 2 : 1);
+  const LRU_MAX = Math.min(100, Math.floor(32 * 1048576 / ((256 * GUST) ** 2 * 4))); // ≈ 32 MB gotovih pločica
   const ZAD = { on: false, op: 70, az: 0, egz: 1.5, izo: true, boja: true, nag: false };
   const Core = () => W.USFReljefCore;
   const $ = id => document.getElementById(id);
@@ -17,12 +21,13 @@
   const opc = () => ({ izohipse: S.izo, boja: S.boja, nagibi: S.nag, azimut: S.az, egz: S.egz });
   const hash = () => [S.izo ? 1 : 0, S.boja ? 1 : 0, S.nag ? 1 : 0, S.az, S.egz].join('|');
 
-  // ── DEM pločice: dekodiranje u metre + LRU; do 6 istovremenih zahtjeva ──
+  // ── DEM pločice ──
+  // Izvor vraća { bm: ImageBitmap } (dekodira ga Worker, bez rada u glavnoj niti), { f32 } (lokalni DEM direktno u metrima) ili null.
   const izvori = []; // dodatni izvori ispred Terrariuma (npr. lokalni LiDAR terrain-RGB MBTiles): async (z, x, y) → ImageBitmap|Image|null
-  const demLru = new Map(), demUToku = new Map();
   let slobodno = PARALELNO_DEM; const red = [];
   const slot = () => (slobodno > 0 ? (slobodno--, Promise.resolve()) : new Promise(r => red.push(r)));
   const oslobodi = () => { const n = red.shift(); if (n) n(); else slobodno++; };
+  const nema = new Map(); // ključ → vrijeme: pločica nije dostupna (bez mreže van područja) — ne pitaj ponovo 30 s
   let dekCv = null, dekCtx = null;
   function dekodiraj(bm) {
     if (!dekCv) { dekCv = document.createElement('canvas'); dekCv.width = dekCv.height = 256; dekCtx = dekCv.getContext('2d', { willReadFrequently: true }); }
@@ -31,97 +36,115 @@
     for (let i = 0; i < 65536; i++) e[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; // Terrarium
     return e;
   }
-  function dem(z, x, y) {
-    const k = Core().kljuc(z, x, y);
-    if (demLru.has(k)) { const v = demLru.get(k); demLru.delete(k); demLru.set(k, v); return Promise.resolve(v); }
-    if (demUToku.has(k)) return demUToku.get(k);
-    const p = (async () => {
-      await slot();
-      try {
-        let bm = null;
-        for (const iz of izvori) { try { bm = await iz(z, x, y); } catch (e) { bm = null; } if (bm) break; }
-        if (!bm && typeof _getTerrariumTile === 'function') bm = await _getTerrariumTile(z, x, y);
-        if (!bm) return null;
-        const e = dekodiraj(bm); if (bm.close) bm.close();
-        return e;
-      } finally { oslobodi(); }
-    })().then(v => { demUToku.delete(k); if (v) { demLru.set(k, v); if (demLru.size > DEM_MAX) demLru.delete(demLru.keys().next().value); } return v; }, () => { demUToku.delete(k); return null; });
-    demUToku.set(k, p);
-    return p;
+  const jeBitmap = b => typeof ImageBitmap !== 'undefined' && b instanceof ImageBitmap;
+  async function izvor(z, x, y) {
+    await slot();
+    try {
+      for (const iz of izvori) { let b = null; try { b = await iz(z, x, y); } catch (e) {} if (b) return jeBitmap(b) ? { bm: b } : { f32: dekodiraj(b) }; }
+      // lokalni DEM (5 općina): visine direktno u metrima, bez Terrarium PNG-a i dekodiranja
+      if (W.USFDem && USFDem.visinePlocice && z >= 10) { const v = await USFDem.visinePlocice(z, x, y, true).catch(() => null); if (v) return { f32: v }; }
+      const b = typeof _getTerrariumTile === 'function' ? await _getTerrariumTile(z, x, y) : null;
+      if (!b) return null;
+      if (jeBitmap(b)) return { bm: b };
+      const f32 = dekodiraj(b); if (b.close) b.close(); return { f32 };
+    } catch (e) { return null; } finally { oslobodi(); }
   }
 
-  // ── Worker (ili glavna nit kao rezerva) ──
-  let radnik, idc = 0; const cekaju = new Map();
+  // ── Worker: drži keš mreža (96), dekodira PNG i crta gotovu pločicu (OffscreenCanvas) — glavna nit samo prikazuje ──
+  let radnik, idc = 0; const cekaju = new Map(), poslano = new Map(), uToku = new Map();
   function radnikPokreni() {
     if (radnik !== undefined) return radnik;
     radnik = null;
     try {
       if (typeof Worker === 'undefined') return null;
       const w = new Worker('static/js/reljef-worker.js');
-      w.onmessage = e => { const m = e.data, c = cekaju.get(m.id); if (!c) return; cekaju.delete(m.id); if (m.greska) c.rej(new Error(m.greska)); else c.res(m.bez ? null : { rgba: m.rgba, tanke: m.tanke, debele: m.debele, natpisi: m.natpisi }); };
-      w.onerror = () => { // Worker se ne može učitati: sve što čeka ide u glavnu nit, dalje bez Workera
+      w.onmessage = e => { const m = e.data, c = cekaju.get(m.id); if (!c) return; cekaju.delete(m.id); c.res(m); };
+      w.onerror = () => { // Worker se ne može učitati: dalje sve u glavnoj niti
         radnik = null; try { w.terminate(); } catch (e) {}
-        const c = [...cekaju.values()]; cekaju.clear();
-        c.forEach(x => x.nit());
+        poslano.clear(); const c = [...cekaju.values()]; cekaju.clear(); c.forEach(x => x.res({ id: -1, pala: true }));
       };
       radnik = w;
     } catch (e) { radnik = null; }
     return radnik;
   }
-  function izracunaj(z, x, y, grids) {
-    return new Promise((res, rej) => {
-      const nit = () => setTimeout(() => { try { res(Core().renderiraj(z, x, y, grids, opc())); } catch (e) { rej(e); } }, 0);
-      const w = radnikPokreni();
-      if (!w) { nit(); return; }
-      const id = ++idc, kopije = {}, prij = [];
-      for (const k in grids) { const c = grids[k].slice(); kopije[k] = c; prij.push(c.buffer); } // keš ostaje u glavnoj niti
-      cekaju.set(id, { res, rej, nit });
-      try { w.postMessage({ id, z, x, y, opc: opc(), grids: kopije }, prij); } catch (e) { cekaju.delete(id); nit(); }
+  const oznaci = k => { poslano.delete(k); poslano.set(k, 1); if (poslano.size > POSLANO_MAX) poslano.delete(poslano.keys().next().value); };
+  // Pošalji izvornu pločicu Workeru (jednom); false = nije dostupna
+  function posalji(t) {
+    if (poslano.has(t.key)) { oznaci(t.key); return Promise.resolve(true); }
+    const n = nema.get(t.key); if (n && Date.now() - n < 30000) return Promise.resolve(false);
+    if (uToku.has(t.key)) return uToku.get(t.key);
+    const p = izvor(t.z, t.x, t.y).then(v0 => { let v = v0;
+      uToku.delete(t.key);
+      if (!v || !radnik) { if (!v) nema.set(t.key, Date.now()); else if (v.bm && v.bm.close) v.bm.close(); return false; }
+      if (v.bm && typeof OffscreenCanvas === 'undefined') { const f = dekodiraj(v.bm); if (v.bm.close) v.bm.close(); v = { f32: f }; } // Worker bez OffscreenCanvasa ne može dekodirati
+      if (v.bm) radnik.postMessage({ tip: 'dem', key: t.key, bm: v.bm }, [v.bm]);
+      else radnik.postMessage({ tip: 'dem', key: t.key, f32: v.f32 }, [v.f32.buffer]);
+      oznaci(t.key); nema.delete(t.key); return true;
     });
+    uToku.set(t.key, p); return p;
+  }
+  const pitaj = (msg) => new Promise(res => { const id = ++idc; cekaju.set(id, { res }); radnik.postMessage({ ...msg, id }); });
+  async function uRadniku(z, x, y, el) {
+    const P = Core().plan(z, x, y);
+    for (let pokusaj = 0; pokusaj < 3; pokusaj++) {
+      const ok = await Promise.all(P.tiles.map(posalji));
+      if (!radnik) return { pala: true };
+      const kljucevi = P.tiles.filter((t, i) => ok[i]).map(t => t.key);
+      if (!kljucevi.length) return { bez: true };
+      if (el && el._gone) return { stalo: true };
+      const m = await pitaj({ tip: 'crtaj', z, x, y, opc: opc(), kljucevi, gust: GUST });
+      if (m.pala) return m;
+      if (!m.trazi) return m;
+      m.trazi.forEach(k => poslano.delete(k)); // Worker ih je izbacio iz keša — pošalji ponovo
+    }
+    return { bez: true };
+  }
+  // Rezerva bez Workera: sve u glavnoj niti (kao ranije)
+  const demLru = new Map();
+  async function uNiti(z, x, y) {
+    const P = Core().plan(z, x, y), grids = {}; let ima = false;
+    await Promise.all(P.tiles.map(async t => {
+      let g = demLru.get(t.key);
+      if (!g) { const v = await izvor(t.z, t.x, t.y); if (v) { g = v.f32 || dekodiraj(v.bm); if (v.bm && v.bm.close) v.bm.close(); demLru.set(t.key, g); if (demLru.size > DEM_MAX) demLru.delete(demLru.keys().next().value); } }
+      if (g) { grids[t.key] = g; ima = true; }
+    }));
+    if (!ima) return null;
+    await new Promise(r => setTimeout(r, 0));
+    return Core().renderiraj(z, x, y, grids, opc());
   }
 
-  // ── Gotove pločice (rgba + segmenti + natpisi), LRU ──
+  // ── Gotove pločice u LRU-u: ImageBitmap iz Workera ili podaci (rezerva) ──
   const rezLru = new Map();
-  const rezDodaj = (k, v) => { rezLru.set(k, v); if (rezLru.size > LRU_MAX) rezLru.delete(rezLru.keys().next().value); };
+  const rezIzbaci = v => { if (v && v.bm && v.bm.close) try { v.bm.close(); } catch (e) {} };
+  const rezDodaj = (k, v) => { rezLru.set(k, v); while (rezLru.size > LRU_MAX) { const s = rezLru.keys().next().value; rezIzbaci(rezLru.get(s)); rezLru.delete(s); } };
+  const rezOcisti = () => { rezLru.forEach(rezIzbaci); rezLru.clear(); };
   async function rezultat(z, x, y, el) {
     const hk = hash(), rk = z + '/' + x + '/' + y + '|' + hk;
     if (rezLru.has(rk)) { const v = rezLru.get(rk); rezLru.delete(rk); rezLru.set(rk, v); return v; }
-    const P = Core().plan(z, x, y), grids = {}; let ima = false;
-    await Promise.all(P.tiles.map(async t => { const g = await dem(t.z, t.x, t.y); if (g) { grids[t.key] = g; ima = true; } }));
-    if (!ima) { statusBezPodataka(true); return null; }
-    if (el && el._gone) return null; // pločica je u međuvremenu izašla iz pogleda
-    const r = await izracunaj(z, x, y, grids);
+    let r = null;
+    if (radnikPokreni()) {
+      const m = await uRadniku(z, x, y, el);
+      if (m.stalo) return null;
+      if (m.bez) { statusBezPodataka(true); return null; }
+      if (m.greska) return null;
+      if (!m.pala) r = m.bm ? { bm: m.bm } : { rgba: m.rgba, tanke: m.tanke, debele: m.debele, natpisi: m.natpisi };
+    }
+    if (!r) { r = await uNiti(z, x, y); if (!r) { statusBezPodataka(true); return null; } }
     statusBezPodataka(false);
-    if (r && hk === hash()) rezDodaj(rk, r);
+    if (hk === hash()) rezDodaj(rk, r); else { rezIzbaci(r); return null; }
     return r;
   }
 
-  // ── Crtanje pločice: sjenčenje (uvećano na canvas), pa izohipse i natpisi vektorski (oštro i na gustim ekranima) ──
+  // ── Crtanje pločice (rezerva bez OffscreenCanvasa): sjenčenje uvećano na canvas, izohipse i natpisi vektorski ──
   let tmpCv = null, tmpCtx = null;
   function nacrtaj(cv, r) {
-    const ctx = cv.getContext('2d'), sc = cv.width / 256;
-    const OUT = Core().OUT, OFF = Core().OFF;
+    const ctx = cv.getContext('2d');
+    if (r.bm) { ctx.drawImage(r.bm, 0, 0, cv.width, cv.height); return; }
+    const sc = cv.width / 256, OUT = Core().OUT, OFF = Core().OFF;
     if (!tmpCv) { tmpCv = document.createElement('canvas'); tmpCv.width = tmpCv.height = OUT; tmpCtx = tmpCv.getContext('2d'); }
     tmpCtx.putImageData(new ImageData(r.rgba, OUT, OUT), 0, 0);
-    ctx.imageSmoothingEnabled = true; ctx.drawImage(tmpCv, -OFF * sc, -OFF * sc, OUT * sc, OUT * sc); // cijela slika (bez izvornog pravougaonika): ivice dobijaju prave susjede
-    ctx.save(); ctx.scale(sc, sc); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const linije = (a, boja, sirina) => {
-      if (!a.length) return;
-      ctx.strokeStyle = boja; ctx.lineWidth = sirina; ctx.beginPath();
-      for (let i = 0; i < a.length; i += 4) { ctx.moveTo(a[i], a[i + 1]); ctx.lineTo(a[i + 2], a[i + 3]); }
-      ctx.stroke();
-    };
-    linije(r.tanke, 'rgba(110,70,30,0.55)', 0.6);
-    linije(r.debele, 'rgba(80,45,15,0.9)', 1.3);
-    if (r.natpisi && r.natpisi.length) {
-      ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      r.natpisi.forEach(n => {
-        ctx.save(); ctx.translate(n.x, n.y); ctx.rotate(n.a);
-        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.strokeText(n.t, 0, 0);
-        ctx.fillStyle = '#5b3513'; ctx.fillText(n.t, 0, 0); ctx.restore();
-      });
-    }
-    ctx.restore();
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(tmpCv, -OFF * sc, -OFF * sc, OUT * sc, OUT * sc); // cijela slika: ivice dobijaju prave susjede
+    Core().crtajLinije(ctx, r, sc);
   }
 
   // ── Leaflet sloj ──
@@ -129,15 +152,14 @@
   function napraviSloj() {
     if (typeof L === 'undefined' || typeof map === 'undefined') return null;
     if (!map.getPane('reljefPane')) { map.createPane('reljefPane'); const p = map.getPane('reljefPane'); p.style.zIndex = '325'; p.style.pointerEvents = 'none'; }
-    const gust = (window.devicePixelRatio || 1) >= 1.5 ? 2 : 1;
     const Reljef = L.GridLayer.extend({
       createTile(c, done) {
-        const cv = document.createElement('canvas'); cv.width = cv.height = 256 * gust;
+        const cv = document.createElement('canvas'); cv.width = cv.height = 256 * GUST;
         rezultat(c.z, c.x, c.y, cv).then(r => { if (r && !cv._gone) nacrtaj(cv, r); done(null, cv); }).catch(() => done(null, cv));
         return cv;
       }
     });
-    const l = new Reljef({ pane: 'reljefPane', tileSize: 256, minZoom: 8, maxZoom: 22, opacity: S.op / 100, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 2, attribution: 'Visine: Terrarium (Mapzen/AWS Open Data)' });
+    const l = new Reljef({ pane: 'reljefPane', tileSize: 256, minZoom: 8, maxZoom: 22, opacity: S.op / 100, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: SLAB ? 1 : 2, attribution: 'Visine: Terrarium (Mapzen/AWS Open Data)' });
     l.on('tileunload', e => { if (e.tile) e.tile._gone = true; });
     return l;
   }
@@ -150,7 +172,7 @@
   let odgoda = null;
   function preracunaj() { // parametri sjenčenja su se promijenili: stare pločice više ne važe
     clearTimeout(odgoda);
-    odgoda = setTimeout(() => { rezLru.clear(); if (sloj && S.on) sloj.redraw(); }, 150);
+    odgoda = setTimeout(() => { rezOcisti(); if (sloj && S.on) sloj.redraw(); }, 150);
   }
 
   // ── UI (Karte → Podloga → Reljef) ──
@@ -248,7 +270,7 @@
       const r = await O().preuzmi(rec, { signal: ctl.signal, napredak: s => { const pct = s.n ? Math.round(s.gotovo / s.n * 100) : 0; if (tr) tr.style.width = pct + '%'; if (tx) tx.textContent = `${rec.naziv}: ${s.gotovo}/${s.n} pločica · ${mb(s.bajtova)}${s.gresaka ? ' · grešaka: ' + s.gresaka : ''}`; } });
       toast(r.otkazano ? '⏸ Preuzimanje prekinuto — možeš nastaviti' : r.gresaka ? `⚠ Preuzeto uz ${r.gresaka} grešaka — pritisni Nastavi` : `✅ Područje preuzeto (${mb(r.bajtova)})`);
     } catch (e) { toast('⚠ Preuzimanje: ' + (e.message || e)); }
-    posao = null; if (pr) pr.hidden = true; rezLru.clear(); listaPrikazi();
+    posao = null; if (pr) pr.hidden = true; rezOcisti(); nema.clear(); listaPrikazi();
   }
   function listaPrikazi() {
     const el = $('rlj-lista'); if (!el || !O()) return;
@@ -275,7 +297,7 @@
         else if (b.dataset.a === 'nastavi') pokreni(r);
         else if (b.dataset.a === 'bris') {
           if (typeof _dlgConfirm === 'function' && !await _dlgConfirm(`Obrisati „${r.naziv}” (${mb(r.bajtova || 0)})? Pločice koje pokriva i drugo područje ostaju.`, { title: 'Obriši područje', danger: true, okLabel: 'Obriši' })) return;
-          const n = await O().obrisi(id); rezLru.clear(); listaPrikazi(); toast('🗑 Obrisano pločica: ' + n);
+          const n = await O().obrisi(id); rezOcisti(); listaPrikazi(); toast('🗑 Obrisano pločica: ' + n);
         }
       }
     });
@@ -284,9 +306,9 @@
   }
 
   // Keš visina je obrisan u Postavkama → spisak područja više ne važi
-  function obrisanKes() { if (O()) O().resetSve(); demLru.clear(); rezLru.clear(); listaPrikazi(); }
+  function obrisanKes() { if (O()) O().resetSve(); demLru.clear(); rezOcisti(); poslano.clear(); nema.clear(); if (radnik) radnik.postMessage({ tip: 'ocisti' }); listaPrikazi(); }
   // Dodatni izvor visina (npr. LiDAR terrain-RGB MBTiles) ima prednost nad Terrariumom
-  function registrujIzvor(fn) { if (typeof fn === 'function') izvori.unshift(fn); rezLru.clear(); demLru.clear(); }
+  function registrujIzvor(fn) { if (typeof fn === 'function') izvori.unshift(fn); rezOcisti(); demLru.clear(); poslano.clear(); if (radnik) radnik.postMessage({ tip: 'ocisti' }); }
 
   function init() {
     uiVeze(); aoiVeze(); izbornik(); uiOsvjezi(); listaPrikazi();
