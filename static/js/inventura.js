@@ -7,7 +7,8 @@
   'use strict';
   const KLJUC = 'usf_inventura';
   const R_ZAD = 25, GRANICA_M = 1.5; // radijus cijele plohe 25 m
-  const UNUTRA_ZAD = [1.5, 2.5, 7, 9, 15], PRAGOVI_ZAD = [5, 10, 20, 30, 50, 80]; // krug (m) → najmanji prsni prečnik (cm); cijela ploha ≥ 80 cm // ± oko R se smatra „na granici”
+  const UNUTRA_ZAD = [1.5, 2.5, 4.5, 5.5, 9, 15], PRAGOVI_ZAD = [0, 5, 10, 20, 30, 50, 80]; // taksaciona mjerenja: debljinska klasa (od cm) → radijus kruga (m); ≥ 80 cm = cijela ploha (25 m)
+  const STARA_ZAD = JSON.stringify([[1.5, 2.5, 7, 9, 15], [5, 10, 20, 30, 50, 80]]); // v1.5.3–1.5.4 (nije korisnikov izbor)
   const RAZM_ZAD = 10000, RAZMJERE = [[0, 'Uvijek'], [1000, '1:1 000'], [2000, '1:2 000'], [5000, '1:5 000'], [10000, '1:10 000'], [15000, '1:15 000'], [20000, '1:20 000'], [25000, '1:25 000'], [50000, '1:50 000'], [100000, '1:100 000']], MAX_KRUGOVA = 400, MAX_NATPISA = 300;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -57,7 +58,8 @@
       const v = JSON.parse(localStorage.getItem(KLJUC) || 'null');
       if (v && Array.isArray(v.skupovi)) {
         const d = { r: R_ZAD, unutra: [], odjeli: [], aktOdj: null, razm: RAZM_ZAD, vid: true, centri: false, samoOdj: false, ...v };
-        if (!Array.isArray(v.pragovi) && !(v.unutra || []).length) { d.unutra = UNUTRA_ZAD.filter(x => x < d.r); d.pragovi = PRAGOVI_ZAD.slice(0, d.unutra.length + 1); } // stara inventura bez krugova: nova zadana šema
+        if (JSON.stringify([v.unutra, v.pragovi]) === STARA_ZAD) { d.unutra = UNUTRA_ZAD.slice(); d.pragovi = PRAGOVI_ZAD.slice(); } // stara zadana šema → tabela taksacionih mjerenja
+        else if (!Array.isArray(v.pragovi) && !(v.unutra || []).length) { d.unutra = UNUTRA_ZAD.filter(x => x < d.r); d.pragovi = PRAGOVI_ZAD.slice(0, d.unutra.length + 1); } // stara inventura bez krugova: nova zadana šema
         return d;
       }
     } catch (e) {}

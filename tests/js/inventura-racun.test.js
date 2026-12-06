@@ -5,9 +5,9 @@ let pass = 0, fail = 0;
 const t = (n, f) => { try { f(); pass++; console.log('  ✔ ' + n); } catch (e) { fail++; console.log('  ✘ ' + n + '\n      ' + e.message); } };
 const blizu = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, a + ' ≠ ' + b);
 
-t('krugovi: uzlazno, zadani pragovi 5/10/30, pragovi ne smiju padati', () => {
+t('krugovi: uzlazno, zadani pragovi, pragovi ne smiju padati', () => {
   assert.deepStrictEqual(R.krugovi(25, [], null), [{ r: 25, prag: 5 }]);
-  assert.deepStrictEqual(R.krugovi(25, [12.5, 7], null).map(k => [k.r, k.prag]), [[7, 5], [12.5, 10], [25, 20]]);
+  assert.deepStrictEqual(R.krugovi(25, [12.5, 7], null).map(k => [k.r, k.prag]), [[7, 0], [12.5, 5], [25, 10]]);
   assert.deepStrictEqual(R.krugovi(25, [7], [10, 5]).map(k => k.prag), [10, 10], 'prag manji od prethodnog se podiže');
 });
 t('stablo ide u najveći krug čiji je prag ≤ prečnik; ispod najmanjeg praga se ne broji', () => {
@@ -15,11 +15,13 @@ t('stablo ide u najveći krug čiji je prag ≤ prečnik; ispod najmanjeg praga 
   assert.strictEqual(R.krugZa(4, kr), null); assert.strictEqual(R.krugZa(5, kr).r, 7); assert.strictEqual(R.krugZa(9.9, kr).r, 7);
   assert.strictEqual(R.krugZa(10, kr).r, 12.5); assert.strictEqual(R.krugZa(45, kr).r, 25);
 });
-t('šema: 1,5 m ≥5, 2,5 m ≥10, 7 m ≥20, 9 m ≥30, 15 m ≥50, cijela ploha ≥80 cm', () => {
-  const kr = R.krugovi(17.84, [1.5, 2.5, 7, 9, 15], [5, 10, 20, 30, 50, 80]);
-  assert.deepStrictEqual(kr.map(k => [k.r, k.prag]), [[1.5, 5], [2.5, 10], [7, 20], [9, 30], [15, 50], [17.84, 80]]);
-  [[4, null], [7, 1.5], [12, 2.5], [25, 7], [40, 9], [65, 15], [80, 17.84], [120, 17.84]].forEach(([d, r]) => assert.strictEqual(R.krugZa(d, kr) && R.krugZa(d, kr).r, r, 'd=' + d));
-  assert.deepStrictEqual(R.krugovi(17.84, [1.5, 2.5, 7, 9, 15], null).map(k => k.prag), [5, 10, 20, 30, 50, 80], 'zadani pragovi su ista šema');
+t('taksaciona tabela: 0–4,9 → 1,5 m; 5–9,9 → 2,5; 10–19,9 → 4,5; 20–29,9 → 5,5; 30–49,9 → 9; 50–79,9 → 15; ≥ 80 → 25 m', () => {
+  const kr = R.krugovi(25, [1.5, 2.5, 4.5, 5.5, 9, 15], null);
+  assert.deepStrictEqual(kr.map(k => [k.r, k.prag]), [[1.5, 0], [2.5, 5], [4.5, 10], [5.5, 20], [9, 30], [15, 50], [25, 80]]);
+  [[1, 1.5], [4.9, 1.5], [5, 2.5], [9.9, 2.5], [10, 4.5], [19.9, 4.5], [20, 5.5], [29.9, 5.5], [30, 9], [49.9, 9], [50, 15], [79.9, 15], [80, 25], [120, 25]].forEach(([d, r]) => assert.strictEqual(R.krugZa(d, kr).r, r, 'd=' + d));
+  const f = x => 10000 / (Math.PI * x * x);
+  const p = R.ploha([{ v: 'bu', d: 3 }, { v: 'bu', d: 15 }, { v: 'bu', d: 85 }], kr);
+  assert.strictEqual(p.uzeto, 3); blizu(p.nha, f(1.5) + f(4.5) + f(25));
 });
 t('jedan krug 25 m: N/ha i G/ha', () => {
   const kr = R.krugovi(25, [], [5]), f = 10000 / (Math.PI * 625);

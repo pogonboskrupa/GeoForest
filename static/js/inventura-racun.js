@@ -13,13 +13,14 @@
   const vrsta = k => VRSTE.find(v => v.k === k) || { k, n: k, c: '#94a3b8', g: '?' };
 
   // Krugovi iz postavki: R + unutrašnji radijusi (uzlazno) s pragom prsnog prečnika (cm) po krugu.
-  // Bez upisanog praga: zadano 5 / 10 / 20 / 30 / 50 / 80 cm redom od najmanjeg kruga (jedan krug = 5 cm). Pragovi moraju rasti.
-  const PRAG_ZAD = [5, 10, 20, 30, 50, 80];
+  // Bez upisanog praga: zadano 0 / 5 / 10 / 20 / 30 / 50 / 80 cm redom od najmanjeg kruga (jedan krug = 5 cm). Pragovi moraju rasti.
+  const PRAG_ZAD = [0, 5, 10, 20, 30, 50, 80];
   function krugovi(R, unutra, pragovi) {
     const rs = [...new Set([...(unutra || []), R].filter(x => x > 0))].sort((a, b) => a - b);
     const p = Array.isArray(pragovi) ? pragovi : [];
     let zadnji = -Infinity;
-    return rs.map((r, i) => { let g = Number.isFinite(p[i]) ? p[i] : PRAG_ZAD[Math.min(i, PRAG_ZAD.length - 1)]; if (g < zadnji) g = zadnji; zadnji = g; return { r, prag: g }; });
+    // jedan krug: prag 5 cm; više krugova: od najmanjeg 0 / 5 / 10 / 20 / 30 / 50 / 80 cm
+    return rs.map((r, i) => { let g = Number.isFinite(p[i]) ? p[i] : rs.length === 1 ? 5 : PRAG_ZAD[Math.min(i, PRAG_ZAD.length - 1)]; if (g < zadnji) g = zadnji; zadnji = g; return { r, prag: g }; });
   }
   function krugZa(d, kr) {
     let naj = null;
