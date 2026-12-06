@@ -6,7 +6,8 @@
 (function () {
   'use strict';
   const KLJUC = 'usf_inventura';
-  const R_ZAD = 25, GRANICA_M = 1.5; // ± oko R se smatra „na granici”
+  const R_ZAD = 17.84, GRANICA_M = 1.5; // 17,84 m = ploha od 1000 m²
+  const UNUTRA_ZAD = [1.5, 2.5, 7, 9, 15], PRAGOVI_ZAD = [5, 10, 20, 30, 50, 80]; // krug (m) → najmanji prsni prečnik (cm); cijela ploha ≥ 80 cm // ± oko R se smatra „na granici”
   const RAZM_ZAD = 10000, RAZMJERE = [[0, 'Uvijek'], [1000, '1:1 000'], [2000, '1:2 000'], [5000, '1:5 000'], [10000, '1:10 000'], [15000, '1:15 000'], [20000, '1:20 000'], [25000, '1:25 000'], [50000, '1:50 000'], [100000, '1:100 000']], MAX_KRUGOVA = 400, MAX_NATPISA = 300;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -52,8 +53,15 @@
 
   // ── Stanje ──
   function citaj() {
-    try { const v = JSON.parse(localStorage.getItem(KLJUC) || 'null'); if (v && Array.isArray(v.skupovi)) return { r: R_ZAD, unutra: [], odjeli: [], aktOdj: null, razm: RAZM_ZAD, vid: true, centri: false, samoOdj: false, ...v }; } catch (e) {}
-    return { r: R_ZAD, unutra: [], skupovi: [], odjeli: [], aktOdj: null, razm: RAZM_ZAD, vid: true };
+    try {
+      const v = JSON.parse(localStorage.getItem(KLJUC) || 'null');
+      if (v && Array.isArray(v.skupovi)) {
+        const d = { r: R_ZAD, unutra: [], odjeli: [], aktOdj: null, razm: RAZM_ZAD, vid: true, centri: false, samoOdj: false, ...v };
+        if (!Array.isArray(v.pragovi) && !(v.unutra || []).length) { d.unutra = UNUTRA_ZAD.filter(x => x < d.r); d.pragovi = PRAGOVI_ZAD.slice(0, d.unutra.length + 1); } // stara inventura bez krugova: nova zadana šema
+        return d;
+      }
+    } catch (e) {}
+    return { r: R_ZAD, unutra: UNUTRA_ZAD.slice(), pragovi: PRAGOVI_ZAD.slice(), skupovi: [], odjeli: [], aktOdj: null, razm: RAZM_ZAD, vid: true };
   }
   let S = citaj();
   function pisi() { try { localStorage.setItem(KLJUC, JSON.stringify(S)); return true; } catch (e) { toast('⚠ Nema mjesta za spremanje inventure'); return false; } }

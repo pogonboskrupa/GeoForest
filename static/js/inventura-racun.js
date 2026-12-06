@@ -13,8 +13,8 @@
   const vrsta = k => VRSTE.find(v => v.k === k) || { k, n: k, c: '#94a3b8', g: '?' };
 
   // Krugovi iz postavki: R + unutrašnji radijusi (uzlazno) s pragom prsnog prečnika (cm) po krugu.
-  // Bez upisanog praga: zadano 5 / 10 / 30 / 50 cm redom od najmanjeg kruga (jedan krug = 5 cm). Pragovi moraju rasti.
-  const PRAG_ZAD = [5, 10, 30, 50, 70];
+  // Bez upisanog praga: zadano 5 / 10 / 20 / 30 / 50 / 80 cm redom od najmanjeg kruga (jedan krug = 5 cm). Pragovi moraju rasti.
+  const PRAG_ZAD = [5, 10, 20, 30, 50, 80];
   function krugovi(R, unutra, pragovi) {
     const rs = [...new Set([...(unutra || []), R].filter(x => x > 0))].sort((a, b) => a - b);
     const p = Array.isArray(pragovi) ? pragovi : [];

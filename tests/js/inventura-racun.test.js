@@ -7,13 +7,19 @@ const blizu = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, a + ' ≠ ' + 
 
 t('krugovi: uzlazno, zadani pragovi 5/10/30, pragovi ne smiju padati', () => {
   assert.deepStrictEqual(R.krugovi(25, [], null), [{ r: 25, prag: 5 }]);
-  assert.deepStrictEqual(R.krugovi(25, [12.5, 7], null).map(k => [k.r, k.prag]), [[7, 5], [12.5, 10], [25, 30]]);
+  assert.deepStrictEqual(R.krugovi(25, [12.5, 7], null).map(k => [k.r, k.prag]), [[7, 5], [12.5, 10], [25, 20]]);
   assert.deepStrictEqual(R.krugovi(25, [7], [10, 5]).map(k => k.prag), [10, 10], 'prag manji od prethodnog se podiže');
 });
 t('stablo ide u najveći krug čiji je prag ≤ prečnik; ispod najmanjeg praga se ne broji', () => {
   const kr = R.krugovi(25, [7, 12.5], [5, 10, 30]);
   assert.strictEqual(R.krugZa(4, kr), null); assert.strictEqual(R.krugZa(5, kr).r, 7); assert.strictEqual(R.krugZa(9.9, kr).r, 7);
   assert.strictEqual(R.krugZa(10, kr).r, 12.5); assert.strictEqual(R.krugZa(45, kr).r, 25);
+});
+t('šema: 1,5 m ≥5, 2,5 m ≥10, 7 m ≥20, 9 m ≥30, 15 m ≥50, cijela ploha ≥80 cm', () => {
+  const kr = R.krugovi(17.84, [1.5, 2.5, 7, 9, 15], [5, 10, 20, 30, 50, 80]);
+  assert.deepStrictEqual(kr.map(k => [k.r, k.prag]), [[1.5, 5], [2.5, 10], [7, 20], [9, 30], [15, 50], [17.84, 80]]);
+  [[4, null], [7, 1.5], [12, 2.5], [25, 7], [40, 9], [65, 15], [80, 17.84], [120, 17.84]].forEach(([d, r]) => assert.strictEqual(R.krugZa(d, kr) && R.krugZa(d, kr).r, r, 'd=' + d));
+  assert.deepStrictEqual(R.krugovi(17.84, [1.5, 2.5, 7, 9, 15], null).map(k => k.prag), [5, 10, 20, 30, 50, 80], 'zadani pragovi su ista šema');
 });
 t('jedan krug 25 m: N/ha i G/ha', () => {
   const kr = R.krugovi(25, [], [5]), f = 10000 / (Math.PI * 625);
