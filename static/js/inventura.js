@@ -221,6 +221,7 @@
         else if (a === 'snim') { snimljeno(aktivni); osvjezi(); }
         else if (a === 'cen') { const x = nadjiT(aktivni); if (x) map.setView([x.t.la, x.t.lo], Math.max(map.getZoom(), 18)); }
         else if (a === 'sljed') sljedeca();
+        else if (a === 'obr') obrazac(aktivni);
       });
     }
     return el;
@@ -244,7 +245,7 @@
     el.className = 'inv-rad ' + klasa;
     el.innerHTML = `<div class="ir-gl"><span class="ir-n">◎ ${esc(oznaka(t))} <em>R ${r} m</em></span>${smjer}</div>
       <div class="ir-sr">${glavno}</div>${dod}
-      <div class="ir-akc"><button data-a="cen">🎯 Centar</button><button data-a="snim" class="${t.st === 'snimljeno' ? 'ok' : ''}">${t.st === 'snimljeno' ? '✓ Snimljeno' : '☐ Snimljeno'}</button><button data-a="sljed">⏭ Sljedeća</button><button data-a="kraj">✕</button></div>`;
+      <div class="ir-akc"><button data-a="cen">🎯 Centar</button><button data-a="snim" class="${t.st === 'snimljeno' ? 'ok' : ''}">${t.st === 'snimljeno' ? '✓ Snimljeno' : '☐ Snimljeno'}</button><button data-a="obr">📝 Stabla${(t.stabla || []).length ? ' ' + t.stabla.length : ''}</button><button data-a="sljed">⏭ Sljedeća</button><button data-a="kraj">✕</button></div>`;
     crtajAktivni();
   }
   function radi(id) {
@@ -480,7 +481,7 @@
     const red = Object.entries(t.ext || {}).filter(([k, v]) => v !== '' && !/^usf_/.test(k)).slice(0, 12).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('');
     return `<div class="inv-pop"><b>◎ ${esc(oznaka(t))}</b><small>${esc(s.naziv)} · ${esc(t.n)} · R ${S.r} m${t.st === 'snimljeno' ? ' · ✓ snimljeno' : ''}</small>
       <div class="inv-pop-k">${t.la.toFixed(6)}, ${t.lo.toFixed(6)}${d != null ? ` · od tebe ${fmtM(d)}` : ''}</div>${red ? `<table>${red}</table>` : ''}
-      <div class="inv-pop-a"><button class="glavno" onclick="USFInv.radi('${t.id}')">◎ Radi na krugu</button><button onclick="USFInv.snimljeno('${t.id}')">${t.st === 'snimljeno' ? '↺ Nije snimljeno' : '✓ Snimljeno'}</button><button class="inv-pop-br" onclick="USFInv.obrojci('${t.id}')">🔢 ${t.br ? 'Promijeni broj' : 'Obrojči krug'}</button></div></div>`;
+      <div class="inv-pop-a"><button class="glavno" onclick="USFInv.radi('${t.id}')">◎ Radi na krugu</button><button onclick="USFInv.obrazac('${t.id}')">📝 Stabla${(t.stabla || []).length ? ' (' + t.stabla.length + ')' : ''}</button><button onclick="USFInv.snimljeno('${t.id}')">${t.st === 'snimljeno' ? '↺ Nije snimljeno' : '✓ Snimljeno'}</button><button class="inv-pop-br" onclick="USFInv.obrojci('${t.id}')">🔢 ${t.br ? 'Promijeni broj' : 'Obrojči krug'}</button></div></div>`;
   }
   function klikIzvor(ll, kp) {
     if (!grp || S.vid === false) return [];
@@ -508,62 +509,201 @@
     map.fitBounds(b.pad(0.15), { maxZoom: 17 }); crtaj();
   }
   let trazi = '', otvoren = {};
-  function render() {
-    const el = document.getElementById('inv-body'); if (!el) return;
-    const sve = S.skupovi.flatMap(s => s.tacke), sn = sve.filter(t => t.st === 'snimljeno').length;
+  // ── Redizajn (v1.5.2): zaglavlje s napretkom + tabovi Plohe / Rezultati / Postavke; obrazac plohe za unos stabala ──
+  const IR = () => window.USFInvRacun;
+  let tab = (() => { try { return localStorage.getItem('usf_inv_tab') || 'plohe'; } catch (e) { return 'plohe'; } })();
+  let filtSt = 'sve', sortPo = 'blizu', rezOdj = 'sve';
+  const fmtB = (x, d) => (Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '–');
+  const tisuce = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const krugoviPrag = () => (IR() ? IR().krugovi(S.r, S.unutra, S.pragovi) : [{ r: S.r, prag: 5 }]);
+  const rezPlohe = t => (IR() ? IR().ploha(t.stabla || [], krugoviPrag()) : null);
+  const brStabala = t => (t.stabla || []).length;
+
+  function heroHtml(sve, sn) {
+    const pct = sve.length ? Math.round(sn / sve.length * 100) : 0, C = 2 * Math.PI * 34, sl = sve.length ? najbliza(null) : null, p = gps();
+    const r = razmjera(), rTxt = '1:' + tisuce(Math.round(r / 10) * 10), kv = krugVidljiv();
+    const sljedTxt = sl ? esc(sl.br ? oznaka(sl) : sl.n) + (p ? ' · ' + fmtM(udaljenost(p.la, p.lo, sl.la, sl.lo)) : '') : (sve.length ? 'sve plohe su snimljene' : '');
+    return `<section class="inv2-hero">
+      <div class="inv2-top">
+        <div class="inv-ring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" class="bg"/><circle cx="40" cy="40" r="34" class="fg"${pct ? '' : ' style="display:none"'} stroke-dasharray="${(C * pct / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 40 40)"/></svg><b>${pct}%</b></div>
+        <div class="inv2-stat">${sve.length ? `<b>${sn} <small>od</small> ${sve.length}</b><span>ploha snimljeno · ${sve.length - sn} preostalo</span>` : '<b>Nema ploha</b><span>Učitaj KML/KMZ s centrima ploha</span>'}</div>
+      </div>
+      ${sve.length ? `<button class="inv2-cta" onclick="USFInv.sljedeca()" ${sl ? '' : 'disabled'}><i>▶</i><span><b>${sl ? 'Sljedeća ploha' : 'Gotovo'}</b><small>${sljedTxt}</small></span></button>` : ''}
+      <div class="inv2-akc">
+        <label class="${sve.length ? '' : 'glavno'}"><i>📂</i><span>Učitaj</span><input type="file" accept=".kml,.kmz" multiple onchange="USFInv.ucitaj(event)" hidden></label>
+        <button onclick="USFInv.${filt ? 'bezFiltera' : 'filtriraj'}()" ${sve.length ? '' : 'disabled'}><i>${filt ? '✕' : '◱'}</i><span>${filt ? 'Sve plohe' : 'Samo dio'}</span></button>
+        <button onclick="USFInv.odjel('novi')" ${sve.length ? '' : 'disabled'}><i>🔢</i><span>Obrojči</span></button>
+      </div>
+      ${sve.length ? `<div class="inv-raz ${S.vid === false ? 'off' : kv ? 'on' : 'van'}"><span>${S.vid === false ? '🙈 Krugovi su sakriveni' : kv ? '✓ Krugovi vidljivi' : '✕ Krugovi sakriveni — zumiraj'}</span><b>${rTxt}</b></div>` : ''}
+    </section>`;
+  }
+  function tabsHtml() {
+    const t = (k, ik, n) => `<button role="tab" data-t="${k}" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}" onclick="USFInv.tab('${k}')"><i>${ik}</i><span>${n}</span></button>`;
+    return `<div class="gf-tabs inv2-tabs" role="tablist" aria-label="Inventura">${t('plohe', '◎', 'Plohe')}${t('rez', '📊', 'Rezultati')}${t('pos', '⚙', 'Postavke')}</div>`;
+  }
+  function plohaRed(t, p) {
+    const n = brStabala(t), rr = n ? rezPlohe(t) : null, ok = t.st === 'snimljeno', o = odjel(t.odj);
+    return `<div class="inv2-red${ok ? ' ok' : ''}${aktivni === t.id ? ' akt' : ''}">
+      <span class="inv2-br" style="--c:${o ? o.boja : '#64748b'}">${t.br ? esc(t.br) : '◎'}</span>
+      <div class="inv2-tx"><b>${esc(t.br ? oznaka(t) : t.n)}</b><small>${ok ? '<em class="ok">✓ snimljeno</em>' : '<em>nije snimljeno</em>'}${n ? ' · ' + n + ' stab. · ' + tisuce(rr.nha) + '/ha' : ''}${p ? ' · ' + fmtM(udaljenost(p.la, p.lo, t.la, t.lo)) : ''}</small></div>
+      <button onclick="USFInv.obrazac('${t.id}')" aria-label="Stabla">📝</button><button class="glavno" onclick="USFInv.radi('${t.id}')" aria-label="Radi na krugu">◎</button></div>`;
+  }
+  function plohaTab() {
     const p = gps(), q = trazi.trim().toLowerCase();
-    const mc = document.getElementById('mc-stat-inventura'); if (mc) mc.textContent = sve.length ? sn + '/' + sve.length : '';
+    const prolazi = t => (!q || t.n.toLowerCase().includes(q) || oznaka(t).toLowerCase().includes(q)) &&
+      (filtSt === 'sve' || (filtSt === 'ne' ? t.st !== 'snimljeno' : filtSt === 'da' ? t.st === 'snimljeno' : brStabala(t) > 0));
+    const sortiraj = l => sortPo === 'blizu' && p ? l.map(t => ({ t, d: udaljenost(p.la, p.lo, t.la, t.lo) })).sort((a, b) => a.d - b.d).map(x => x.t)
+      : sortPo === 'broj' ? l.slice().sort((a, b) => (a.br == null || a.br === '') - (b.br == null || b.br === '') || poBroju(a, b) || a.n.localeCompare(b.n, 'bs', { numeric: true }))
+      : l.slice().sort((a, b) => a.n.localeCompare(b.n, 'bs', { numeric: true }));
+    const cip = (k, n, v) => `<button class="${v === k ? 'on' : ''}" onclick="USFInv.${n}('${k}')">`;
     const skupovi = S.skupovi.map(s => {
-      const n = s.tacke.length, ns = s.tacke.filter(t => t.st === 'snimljeno').length, otv = otvoren[s.id] || q;
-      let l = s.tacke.filter(t => !q || t.n.toLowerCase().includes(q) || oznaka(t).toLowerCase().includes(q));
-      if (p) l = l.map(t => ({ t, d: udaljenost(p.la, p.lo, t.la, t.lo) })).sort((a, b) => a.d - b.d).map(x => x.t);
-      const redovi = l.slice(0, 200).map(t => `<div class="inv-red${t.st === 'snimljeno' ? ' ok' : ''}${aktivni === t.id ? ' akt' : ''}">
-          <i></i><div><b>${t.br ? '<em class="inv-rb" style="--c:' + ((odjel(t.odj) || {}).boja || '#facc15') + '">' + esc(t.br) + '</em>' : ''}${esc(t.br ? oznaka(t) : t.n)}</b><small>${t.st === 'snimljeno' ? '✓ snimljeno' : 'nije snimljeno'}${p ? ' · ' + fmtM(udaljenost(p.la, p.lo, t.la, t.lo)) : ''}</small></div>
-          <button onclick="USFInv.snimljeno('${t.id}')" aria-label="Snimljeno">${t.st === 'snimljeno' ? '↺' : '✓'}</button><button class="glavno" onclick="USFInv.radi('${t.id}')">◎ Radi</button></div>`).join('');
-      return `<section class="ng-card inv-skup${s.vis === false ? ' skriven' : ''}">
-        <div class="inv-sk-gl"><div><h3>📍 ${esc(s.naziv)}</h3><small>${n} krugova · ${ns} snimljeno</small></div>
+      const n = s.tacke.length, ns = s.tacke.filter(t => t.st === 'snimljeno').length, otv = otvoren[s.id] !== false || q || filtSt !== 'sve';
+      const l = sortiraj(s.tacke.filter(prolazi));
+      return `<section class="inv2-skup${s.vis === false ? ' skriven' : ''}">
+        <div class="inv2-sk-gl"><button class="inv2-sk-n" onclick="USFInv.sklopi('${s.id}')"><i>${otv ? '▾' : '▸'}</i><span><b>${esc(s.naziv)}</b><small>${ns}/${n} snimljeno</small></span></button>
+          <button onclick="USFInv.zum('${s.id}')" aria-label="Na karti">🔍</button>
           <label class="ng-switch" aria-label="Prikaži na karti"><input type="checkbox" ${s.vis !== false ? 'checked' : ''} onchange="USFInv.vidljiv('${s.id}', this.checked)"><span></span></label></div>
         <div class="inv-traka"><u style="width:${n ? Math.round(ns / n * 100) : 0}%"></u></div>
-        <div class="inv-sk-a"><button onclick="USFInv.zum('${s.id}')">🔍 Na karti</button><button onclick="USFInv.sklopi('${s.id}')">${otv ? '▾' : '▸'} Krugovi</button><button class="brisi" onclick="USFInv.obrisi('${s.id}')" aria-label="Ukloni">🗑</button></div>
-        ${otv ? `<div class="inv-lista">${redovi || '<small>Nema krugova za pretragu.</small>'}${l.length > 200 ? '<small>Prikazano 200 — suzi pretragu.</small>' : ''}</div>` : ''}</section>`;
+        ${otv ? `<div class="inv2-lista">${l.slice(0, 200).map(t => plohaRed(t, p)).join('') || '<small class="inv2-prazno">Nema ploha za ovaj izbor.</small>'}${l.length > 200 ? '<small class="inv2-prazno">Prikazano 200 — suzi pretragu.</small>' : ''}</div>
+          <button class="inv2-ukloni" onclick="USFInv.obrisi('${s.id}')">🗑 Ukloni skup</button>` : ''}
+      </section>`;
     }).join('');
-    const r = razmjera(), rTxt = '1:' + String(Math.round(r / 10) * 10).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-    const pct = sve.length ? Math.round(sn / sve.length * 100) : 0, C = 2 * Math.PI * 34;
-    const acc = (k, naslov, ik, boja, sadrzaj, pod) => `<details class="inv-acc" style="--c:${boja}" ${otvoren['acc_' + k] ? 'open' : ''} ontoggle="USFInv.acc('${k}', this.open)"><summary><i>${ik}</i><span><b>${naslov}</b>${pod ? `<small>${pod}</small>` : ''}</span></summary><div class="inv-acc-b">${sadrzaj}</div></details>`;
-    const kv = krugVidljiv();
-    el.innerHTML = `<section class="inv-hero">
-        <div class="inv-ring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" class="bg"/><circle cx="40" cy="40" r="34" class="fg"${pct ? '' : ' style="display:none"'} stroke-dasharray="${(C * pct / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 40 40)"/></svg><b>${sve.length ? pct + '%' : '—'}</b></div>
-        <div class="inv-hero-t"><h3>Inventura šuma</h3>
-          ${sve.length ? `<div class="inv-sum"><div><b>${sve.length}</b><small>krugova</small></div><div><b>${sn}</b><small>snimljeno</small></div><div><b>${sve.length - sn}</b><small>preostalo</small></div></div>` : `<p>Učitaj KML/KMZ s tačkama — svaka tačka je centar kruga (plohe) od ${S.r} m.</p>`}</div>
-        <div class="inv-grid">
-          <label class="inv-ak glavno"><i>📂</i><b>Učitaj tačke</b><small>KML / KMZ</small><input type="file" accept=".kml,.kmz" multiple onchange="USFInv.ucitaj(event)" hidden></label>
-          <button class="inv-ak" onclick="USFInv.sljedeca()" ${sve.length ? '' : 'disabled'}><i>⏭</i><b>Najbliža</b><small>nesnimljena</small></button>
-          <button class="inv-ak" onclick="USFInv.${filt ? 'bezFiltera' : 'filtriraj'}()" ${sve.length ? '' : 'disabled'}><i>${filt ? '✕' : '◱'}</i><b>${filt ? 'Prikaži sve' : 'Samo dio'}</b><small>${filt ? sveTacke().length + ' u poligonu' : 'crtaj poligon'}</small></button>
-          <button class="inv-ak" onclick="USFInv.odjel('novi')" ${sve.length ? '' : 'disabled'}><i>🔢</i><b>Obrojči</b><small>novi odjel</small></button>
-        </div>
-        ${sve.length ? `<div class="inv-raz ${S.vid === false ? 'off' : kv ? 'on' : 'van'}"><span>${S.vid === false ? '🙈 Krugovi su sakriveni' : kv ? '✓ Krugovi su vidljivi' : '✕ Krugovi sakriveni na ovoj razmjeri — zumiraj'}</span><b>${rTxt}</b></div>` : ''}
+    if (!S.skupovi.length) return '<div class="ul-prazno"><b>◎</b>Još nema učitanih ploha.<br>Dodirni „Učitaj” i izaberi KML/KMZ s centrima ploha.</div>';
+    return `<input class="kh-trazi" type="search" placeholder="🔎 Traži plohu po oznaci ili broju…" value="${esc(trazi)}" oninput="USFInv.trazi(this.value)">
+      <div class="inv2-cipovi" role="group" aria-label="Filter">${cip('sve', 'filter', filtSt)}Sve</button>${cip('ne', 'filter', filtSt)}Nesnimljene</button>${cip('da', 'filter', filtSt)}Snimljene</button>${cip('stab', 'filter', filtSt)}Sa stablima</button></div>
+      <div class="inv2-cipovi sort" role="group" aria-label="Redoslijed">${cip('blizu', 'sort', sortPo)}📍 Najbliže</button>${cip('broj', 'sort', sortPo)}🔢 Po broju</button>${cip('ime', 'sort', sortPo)}A–Š Ime</button></div>
+      ${skupovi}`;
+  }
+  function rezTab() {
+    if (!IR()) return '';
+    const odjeli = S.odjeli || [], sve = S.skupovi.flatMap(s => s.tacke.map(t => ({ t, s })));
+    const uOpsegu = sve.filter(({ t }) => rezOdj === 'sve' || t.odj === rezOdj);
+    const snim = uOpsegu.filter(({ t }) => t.st === 'snimljeno'), saStab = snim.filter(({ t }) => brStabala(t));
+    const z = IR().zbir(snim.map(({ t }) => rezPlohe(t)));
+    const vrste = Object.entries(z.poVrsti).sort((a, b) => b[1].gha - a[1].gha), maxG = vrste.length ? vrste[0][1].gha : 1;
+    const cipO = (k, n) => `<button class="${rezOdj === k ? 'on' : ''}" onclick="USFInv.rezOdjel('${k}')">${esc(n)}</button>`;
+    const kr = krugoviPrag();
+    return `${odjeli.length ? `<div class="inv2-cipovi" role="group" aria-label="Odjel">${cipO('sve', 'Sve plohe')}${odjeli.map(o => cipO(o.id, o.naziv)).join('')}</div>` : ''}
+      <section class="inv2-kpi">
+        <div><b>${snim.length}<small>/${uOpsegu.length}</small></b><span>snimljenih ploha</span></div>
+        <div><b>${z.stabala}</b><span>izmjerenih stabala</span></div>
+        <div class="gl"><b>${snim.length ? tisuce(z.nha) : '–'}</b><span>stabala / ha</span></div>
+        <div class="gl"><b>${snim.length ? fmtB(z.gha, 1) : '–'}</b><span>temeljnica m²/ha</span></div>
+        <div><b>${z.dg ? fmtB(z.dg, 1) : '–'}</b><span>dg (cm)</span></div>
+        <div><b>${snim.length - saStab.length}</b><span>snimljenih bez stabala</span></div>
       </section>
-      ${S.skupovi.length ? `<input class="kh-trazi" type="search" placeholder="🔎 Traži krug po oznaci ili broju…" value="${esc(trazi)}" oninput="USFInv.trazi(this.value)">` : ''}
-      ${skupovi || '<div class="ul-prazno"><b>◎</b>Još nema učitanih krugova.<br>Dodirni „Učitaj tačke”.</div>'}
-      <h4 class="inv-nasl">Postavke i alati</h4>
+      ${vrste.length ? `<section class="inv2-vrste"><h4>Po vrstama (prosjek po hektaru)</h4>
+        ${vrste.map(([k, v]) => { const vr = IR().vrsta(k); return `<div class="inv2-vr" style="--c:${vr.c}"><span class="n"><i></i>${esc(vr.n)}</span><span class="tr"><u style="width:${(v.gha / maxG * 100).toFixed(1)}%"></u></span><span class="v"><b>${fmtB(v.gha, 1)}</b> m² · ${tisuce(v.nha)}/ha · ${z.gha ? Math.round(v.gha / z.gha * 100) : 0} %</span></div>`; }).join('')}
+      </section>` : `<p class="inv2-nap">Rezultati se računaju iz stabala upisanih u obrazac plohe (📝). Snimljena ploha bez stabala ulazi u prosjek kao 0.</p>`}
+      <p class="inv2-nap">Krugovi: ${kr.map(k => String(k.r).replace('.', ',') + ' m od ' + k.prag + ' cm').join(' · ')}. Prosjek je aritmetička sredina snimljenih ploha.</p>
+      <div class="inv2-izvoz"><button onclick="USFInv.izvoz('stabla')" ${z.stabala ? '' : 'disabled'}>⤓ CSV stabla</button><button onclick="USFInv.izvoz('plohe')" ${sve.length ? '' : 'disabled'}>⤓ CSV plohe</button></div>`;
+  }
+  function posTab() {
+    const kr = krugoviPrag();
+    const acc = (k, naslov, ik, boja, sadrzaj, pod) => `<details class="inv-acc" style="--c:${boja}" ${otvoren['acc_' + k] ? 'open' : ''} ontoggle="USFInv.acc('${k}', this.open)"><summary><i>${ik}</i><span><b>${naslov}</b>${pod ? `<small>${pod}</small>` : ''}</span></summary><div class="inv-acc-b">${sadrzaj}</div></details>`;
+    return `${acc('kr', 'Krugovi i pragovi prečnika', '⚙', '#facc15', `
+        <div class="inv-pr"><label>Radijus plohe <input type="number" min="1" max="200" step="0.01" value="${S.r}" onchange="USFInv.postavi('r', this.value)"> m</label></div>
+        <div class="inv-pr"><label>Unutrašnji krugovi <input type="text" inputmode="decimal" placeholder="npr. 7; 12,62" value="${S.unutra.join('; ').replace(/\./g, ',')}" onchange="USFInv.postavi('unutra', this.value)"> m</label></div>
+        <div class="inv2-pragovi">${kr.map((k, i) => `<label><span>Krug ${String(k.r).replace('.', ',')} m — stabla od</span><input type="number" min="0" max="200" step="1" value="${k.prag}" onchange="USFInv.prag(${i}, this.value)"> cm</label>`).join('')}</div>
+        <small>Stablo se mjeri u najvećem krugu čiji je prag ≤ njegov prsni prečnik (tanja stabla u manjem krugu). Stabla ispod najmanjeg praga se ne broje.</small>`, kr.map(k => String(k.r).replace('.', ',') + ' m').join(' · '))}
       ${acc('prk', 'Prikaz krugova', '👁', '#38bdf8', `
         <div class="inv-prk-r"><div><b>Prikaži krugove</b><small>${S.vid !== false ? 'Uključeno' : 'Sakriveno — vide se samo kartica i lista'}</small></div>
           <label class="ng-switch" aria-label="Prikaži krugove"><input type="checkbox" ${S.vid !== false ? 'checked' : ''} onchange="USFInv.prikaz(this.checked)"><span></span></label></div>
         <div class="inv-pr"><label>Vidljivi do razmjere <select class="set-sel" onchange="USFInv.razmjera(this.value)">${RAZMJERE.map(([v, t]) => `<option value="${v}"${(S.razm || 0) === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>
         <div class="inv-prk-r"><div><b>Centri ostaju vidljivi</b><small>Tačke centara se vide i kad su krugovi sakriveni zbog razmjere</small></div>
-          <label class="ng-switch" aria-label="Centri ostaju vidljivi"><input type="checkbox" ${S.centri ? 'checked' : ''} onchange="USFInv.centri(this.checked)"><span></span></label></div>
-        <small>Iznad izabrane razmjere (sitnije od nje) se ne crta ništa: ni krugovi, ni brojevi, ni put${S.centri ? '' : ', ni centri'}. Aktivni krug u radu se uvijek crta.</small>`, S.vid === false ? 'sakriveno' : S.razm ? 'do 1:' + String(S.razm).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') : 'uvijek')}
+          <label class="ng-switch" aria-label="Centri ostaju vidljivi"><input type="checkbox" ${S.centri ? 'checked' : ''} onchange="USFInv.centri(this.checked)"><span></span></label></div>`, S.vid === false ? 'sakriveno' : S.razm ? 'do 1:' + tisuce(S.razm) : 'uvijek')}
       ${acc('odj', 'Odjeli i redoslijed', '🔢', '#a3e635', `
         <p class="inv-p">Napravi odjel u kojem snimaš, pa dodiruj krugove redom kojim ideš — svaki dobija broj, a na karti strelice pokazuju put.</p>
         ${(S.odjeli || []).map(o => { const k = krugoviOdjela(o.id); return `<div class="inv-od${o.id === S.aktOdj ? ' akt' : ''}" style="--c:${o.boja}"><i></i><div><b>${esc(o.naziv)}</b><small>${clanovi(o.id).length} krugova · ${k.length} obrojčano${k.length ? ' · ' + esc(k[0].br) + ' → ' + esc(k[k.length - 1].br) : ''}</small></div>
-          <button onclick="USFInv.odjel('krugovi','${o.id}')" aria-label="Krugovi odjela">☑</button><button onclick="USFInv.odjel('nastavi','${o.id}')">▶</button><button onclick="USFInv.odjel('zum','${o.id}')" aria-label="Na karti">🔍</button><button onclick="USFInv.odjel('ime','${o.id}')" aria-label="Preimenuj">✏</button><button class="brisi" onclick="USFInv.odjel('brisi','${o.id}')" aria-label="Obriši odjel">🗑</button></div>`; }).join('')}
+          <button onclick="USFInv.odjel('krugovi','${o.id}')" aria-label="Krugovi odjela">☑</button><button onclick="USFInv.odjel('nastavi','${o.id}')" aria-label="Nastavi obrojčavanje">▶</button><button onclick="USFInv.odjel('zum','${o.id}')" aria-label="Na karti">🔍</button><button onclick="USFInv.odjel('ime','${o.id}')" aria-label="Preimenuj">✏</button><button onclick="USFInv.odjel('brisi','${o.id}')" aria-label="Obriši">🗑</button></div>`; }).join('')}
         ${(S.odjeli || []).length ? `<div class="inv-prk-r"><div><b>Sakrij krugove izvan odjela</b><small>${odjel(S.aktOdj) ? 'Aktivni odjel: ' + esc(odjel(S.aktOdj).naziv) : 'Nema aktivnog odjela'} — vide se samo njegovi krugovi</small></div>
           <label class="ng-switch" aria-label="Sakrij krugove izvan odjela"><input type="checkbox" ${S.samoOdj ? 'checked' : ''} onchange="USFInv.samoOdjel(this.checked)"><span></span></label></div>` : ''}
-        <button class="karta-hub-action" onclick="USFInv.odjel('novi')">＋ Novi odjel i obrojčavanje</button>`, (S.odjeli || []).length ? (S.odjeli || []).length + (S.odjeli.length === 1 ? ' odjel' : ' odjela') : 'nema odjela')}
-      ${acc('kr', 'Radijusi krugova', '⚙', '#facc15', `
-        <div class="inv-pr"><label>Radijus kruga <input type="number" min="1" max="200" step="0.01" value="${S.r}" onchange="USFInv.postavi('r', this.value)"> m</label></div>
-        <div class="inv-pr"><label>Unutrašnji krugovi <input type="text" inputmode="decimal" placeholder="npr. 7; 12,5" value="${S.unutra.join('; ').replace(/\./g, ',')}" onchange="USFInv.postavi('unutra', this.value)"> m</label></div>
-        <small>Unutrašnji krugovi se crtaju isprekidano; u traci „Radi na krugu” ● = unutar tog kruga.</small>`, S.r + ' m' + (S.unutra.length ? ' + ' + S.unutra.length : ''))}`;
+        <button class="karta-hub-action" onclick="USFInv.odjel('novi')">＋ Novi odjel i obrojčavanje</button>`, (S.odjeli || []).length ? (S.odjeli || []).length + (S.odjeli.length === 1 ? ' odjel' : ' odjela') : 'nema odjela')}`;
+  }
+  function render() {
+    const el = document.getElementById('inv-body'); if (!el) return;
+    const sve = S.skupovi.flatMap(s => s.tacke), sn = sve.filter(t => t.st === 'snimljeno').length;
+    const mc = document.getElementById('mc-stat-inventura'); if (mc) mc.textContent = sve.length ? sn + '/' + sve.length : '';
+    el.innerHTML = heroHtml(sve, sn) + tabsHtml() + `<div class="inv2-sek">${tab === 'rez' ? rezTab() : tab === 'pos' ? posTab() : plohaTab()}</div>`;
+  }
+
+  // ── Obrazac plohe: vrsta (zadnja izabrana ostaje), prečnik (cm), visina (m, opciono); Enter = dodaj ──
+  let obrId = null;
+  function obrEl() {
+    let el = document.getElementById('inv-obr');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'inv-obr'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Obrazac plohe');
+      document.body.appendChild(el);
+      el.addEventListener('click', e => {
+        const b = e.target.closest('[data-a]'); if (!b) return;
+        const a = b.dataset.a;
+        if (a === 'zatvori') obrZatvori();
+        else if (a === 'vrsta') { S.zadVrsta = b.dataset.v; pisi(); el.querySelectorAll('.inv-obr-vrste button').forEach(x => x.classList.toggle('on', x.dataset.v === S.zadVrsta)); document.getElementById('inv-d')?.focus(); }
+        else if (a === 'dodaj') obrDodaj();
+        else if (a === 'brisi') obrBrisi(+b.dataset.i);
+        else if (a === 'gotovo') obrGotovo();
+        else if (a === 'radi') { const id = obrId; obrZatvori(); radi(id); }
+      });
+      el.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.id === 'inv-d' || e.target.id === 'inv-h')) { e.preventDefault(); obrDodaj(); } });
+      el.addEventListener('change', e => { if (e.target.id === 'inv-nap') { const x = nadjiT(obrId); if (x) { x.t.nap = e.target.value.trim().slice(0, 500); pisi(); } } });
+    }
+    return el;
+  }
+  function obrazac(id) {
+    const x = nadjiT(id); if (!x || !IR()) return;
+    obrId = id; try { map.closePopup(); } catch (e) {}
+    const { t, s } = x, kr = krugoviPrag(), el = obrEl();
+    if (!S.zadVrsta) S.zadVrsta = 'bu';
+    el.innerHTML = `<div class="inv-obr-gl"><div><b>📝 ${esc(oznaka(t))}</b><small>${esc(s.naziv)} · ${kr.map(k => String(k.r).replace('.', ',') + ' m ≥ ' + k.prag + ' cm').join(' · ')}</small></div><button data-a="zatvori" aria-label="Zatvori">✕</button></div>
+      <div class="inv-obr-sum" id="inv-obr-sum"></div>
+      <div class="inv-obr-vrste" role="group" aria-label="Vrsta">${IR().VRSTE.map(v => `<button data-a="vrsta" data-v="${v.k}" class="${v.k === S.zadVrsta ? 'on' : ''}" style="--c:${v.c}"><i></i>${esc(v.n)}</button>`).join('')}</div>
+      <div class="inv-obr-unos"><label><span>Prečnik (cm)</span><input id="inv-d" type="text" inputmode="decimal" autocomplete="off" placeholder="npr. 32"></label><label class="h"><span>Visina (m)</span><input id="inv-h" type="text" inputmode="decimal" autocomplete="off" placeholder="—"></label><button data-a="dodaj" class="glavno">＋ Dodaj</button></div>
+      <div class="inv-obr-lista" id="inv-obr-lista"></div>
+      <textarea id="inv-nap" rows="2" maxlength="500" placeholder="Napomena za plohu (opciono)">${esc(t.nap || '')}</textarea>
+      <div class="inv-obr-akc"><button data-a="radi">◎ Radi na krugu</button><button data-a="gotovo" class="glavno">${t.st === 'snimljeno' ? '✓ Spremi' : '✓ Ploha snimljena'}</button></div>`;
+    el.classList.add('otv'); document.body.classList.add('inv-obr-on');
+    obrOsvjezi();
+  }
+  function obrOsvjezi() {
+    const x = nadjiT(obrId); if (!x) return;
+    const t = x.t, kr = krugoviPrag(), r = rezPlohe(t), l = t.stabla || [];
+    const sum = document.getElementById('inv-obr-sum'), lista = document.getElementById('inv-obr-lista');
+    if (sum) sum.innerHTML = `<div><b>${r.uzeto}</b><span>stabala${r.ispod ? ' (+' + r.ispod + ' ispod praga)' : ''}</span></div><div><b>${tisuce(r.nha)}</b><span>N/ha</span></div><div><b>${fmtB(r.gha, 1)}</b><span>G m²/ha</span></div>`;
+    if (lista) lista.innerHTML = l.length ? l.map((st, i) => ({ st, i })).reverse().map(({ st, i }) => { const v = IR().vrsta(st.v), k = IR().krugZa(+st.d, kr);
+      return `<div class="inv-obr-st" style="--c:${v.c}"><em>${i + 1}</em><i></i><b>${esc(v.n)}</b><span>${fmtB(+st.d, 1)} cm${st.h ? ' · ' + fmtB(+st.h, 1) + ' m' : ''}</span><small>${k ? String(k.r).replace('.', ',') + ' m' : 'ispod praga'}</small><button data-a="brisi" data-i="${i}" aria-label="Obriši stablo ${i + 1}">✕</button></div>`; }).join('')
+      : '<p class="inv2-prazno">Izaberi vrstu, upiši prečnik i dodirni ＋ Dodaj (ili Enter). Visina nije obavezna.</p>';
+  }
+  const broj = v => parseFloat(String(v || '').trim().replace(',', '.'));
+  function obrDodaj() {
+    const x = nadjiT(obrId); if (!x) return;
+    const di = document.getElementById('inv-d'), hi = document.getElementById('inv-h'), d = broj(di && di.value), h = broj(hi && hi.value);
+    if (!(d >= 1 && d <= 300)) { toast('⚠ Prečnik 1–300 cm'); di && di.focus(); return; }
+    if (hi && hi.value.trim() && !(h >= 1 && h <= 70)) { toast('⚠ Visina 1–70 m'); hi.focus(); return; }
+    const st = { v: S.zadVrsta || 'bu', d: Math.round(d * 10) / 10 }; if (h >= 1) st.h = Math.round(h * 10) / 10;
+    (x.t.stabla || (x.t.stabla = [])).push(st); x.t.t = Date.now();
+    if (!pisi()) { x.t.stabla.pop(); return; }
+    if (di) { di.value = ''; di.focus(); } if (hi) hi.value = '';
+    try { navigator.vibrate && navigator.vibrate(15); } catch (e) {}
+    obrOsvjezi();
+  }
+  function obrBrisi(i) { const x = nadjiT(obrId); if (!x || !x.t.stabla || !x.t.stabla[i]) return; x.t.stabla.splice(i, 1); pisi(); obrOsvjezi(); }
+  function obrGotovo() {
+    const x = nadjiT(obrId); if (!x) return;
+    const n = document.getElementById('inv-nap'); if (n) x.t.nap = n.value.trim().slice(0, 500);
+    const bio = x.t.st === 'snimljeno'; x.t.st = 'snimljeno'; x.t.t = Date.now(); pisi();
+    obrZatvori(); crtaj(); render(); if (aktivni) osvjezi();
+    toast(bio ? '✓ Spremljeno' : '✓ ' + oznaka(x.t) + ' snimljena · ' + brStabala(x.t) + ' stabala');
+  }
+  function obrZatvori() {
+    const el = document.getElementById('inv-obr'); if (el) { el.classList.remove('otv'); el.innerHTML = ''; }
+    document.body.classList.remove('inv-obr-on'); obrId = null; render();
+  }
+  function izvoz(vrsta) {
+    if (!IR() || typeof _izvozFajl !== 'function') { toast('⚠ Izvoz nije dostupan'); return; }
+    const redovi = S.skupovi.flatMap(s => s.tacke.filter(t => rezOdj === 'sve' || t.odj === rezOdj).map(t => ({ skup: s.naziv, t, odjel: (odjel(t.odj) || {}).naziv })));
+    const kr = krugoviPrag(), dan = new Date().toISOString().slice(0, 10);
+    const sad = vrsta === 'stabla' ? IR().csvStabla(redovi, kr) : IR().csvPlohe(redovi, kr);
+    _izvozFajl('inventura_' + vrsta + '_' + dan + '.csv', sad, 'text/csv', 'Inventura šuma — ' + (vrsta === 'stabla' ? 'stabla' : 'plohe'));
   }
 
   window.USFInv = {
@@ -576,7 +716,10 @@
     },
     prikaz(on) { S.vid = !!on; pisi(); crtaj(); render(); },
     razmjera(v) { S.razm = Math.max(0, parseInt(v, 10) || 0); pisi(); crtaj(); render(); },
-    ucitaj, radi, zavrsi, snimljeno, sljedeca, render, obrojci, filtriraj, bezFiltera,
+    ucitaj, radi, zavrsi, snimljeno, sljedeca, render, obrojci, filtriraj, bezFiltera, obrazac, izvoz,
+    tab(k) { tab = k; try { localStorage.setItem('usf_inv_tab', k); } catch (e) {} render(); const b = document.querySelector('#inventura-panel .up-body'); if (b) b.scrollTop = 0; },
+    filter(k) { filtSt = k; render(); }, sort(k) { sortPo = k; render(); }, rezOdjel(k) { rezOdj = k; render(); },
+    prag(i, v) { const kr = krugoviPrag(), g = parseFloat(String(v).replace(',', '.')); if (!(g >= 0 && g <= 200)) { toast('⚠ Prag 0–200 cm'); render(); return; } const p = kr.map(k => k.prag); p[i] = g; S.pragovi = p; pisi(); render(); if (obrId) obrOsvjezi(); },
     async odjel(a, id) {
       const o = odjel(id);
       if (a === 'novi') { if (await noviOdjel(null)) { numOn = true; numTraka(); if (typeof switchMainTab === 'function') switchMainTab('karta'); toast('🔢 Dodiruj krugove redom kojim ideš'); } }
@@ -595,7 +738,7 @@
     },
     zum: id => zumSkup(id, true),
     vidljiv(id, on) { const s = S.skupovi.find(x => x.id === id); if (!s) return; s.vis = !!on; if (!on && aktivni && s.tacke.some(t => t.id === aktivni)) zavrsi(); pisi(); crtaj(); render(); },
-    sklopi(id) { otvoren[id] = !otvoren[id]; render(); },
+    sklopi(id) { otvoren[id] = otvoren[id] === false; render(); },
     trazi(v) { trazi = v || ''; render(); const i = document.querySelector('#inv-body .kh-trazi'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } },
     async obrisi(id) {
       const s = S.skupovi.find(x => x.id === id); if (!s) return;
