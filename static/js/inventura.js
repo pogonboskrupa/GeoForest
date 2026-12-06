@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const KLJUC = 'usf_inventura';
-  const R_ZAD = 17.84, GRANICA_M = 1.5; // 17,84 m = ploha od 1000 m²
+  const R_ZAD = 25, GRANICA_M = 1.5; // radijus cijele plohe 25 m
   const UNUTRA_ZAD = [1.5, 2.5, 7, 9, 15], PRAGOVI_ZAD = [5, 10, 20, 30, 50, 80]; // krug (m) → najmanji prsni prečnik (cm); cijela ploha ≥ 80 cm // ± oko R se smatra „na granici”
   const RAZM_ZAD = 10000, RAZMJERE = [[0, 'Uvijek'], [1000, '1:1 000'], [2000, '1:2 000'], [5000, '1:5 000'], [10000, '1:10 000'], [15000, '1:15 000'], [20000, '1:20 000'], [25000, '1:25 000'], [50000, '1:50 000'], [100000, '1:100 000']], MAX_KRUGOVA = 400, MAX_NATPISA = 300;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
